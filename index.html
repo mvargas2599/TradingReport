@@ -1,0 +1,1629 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCL Paper Trading Log &amp; Execution Scorecard</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono for crisp terminal numbers -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen selection:bg-emerald-500/30 selection:text-emerald-200">
+  <!-- Toast / Status Notification Banner (replaces alert/confirm) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Custom Confirmation Modal (replaces window.confirm) -->
+  <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl">
+      <h3 id="confirm-title" class="text-lg font-semibold text-white mb-2">Confirm Action</h3>
+      <p id="confirm-message" class="text-sm text-slate-300 mb-6">Are you sure you want to proceed?</p>
+      <div class="flex justify-end gap-3">
+        <button id="confirm-cancel-btn" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium transition">
+          Cancel
+        </button>
+        <button id="confirm-ok-btn" type="button" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium transition">
+          Confirm
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Close / Update Modal for Open Trades -->
+  <div id="quick-close-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <span class="text-xs font-mono uppercase tracking-wider text-amber-400">Manage Trade</span>
+          <h3 id="qc-title" class="text-lg font-bold text-white">Close / Update Trade #1</h3>
+        </div>
+        <button type="button" onclick="closeQuickModal()" class="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition">
+          ✕
+        </button>
+      </div>
+
+      <p id="qc-summary" class="text-xs font-mono text-slate-400 bg-slate-950/70 border border-slate-800 rounded-xl p-3 mb-4"></p>
+
+      <!-- One-Click Preset Exit Buttons -->
+      <div class="mb-4">
+        <label class="block text-xs font-medium text-slate-400 mb-2">One-Click Exit Presets</label>
+        <div class="grid grid-cols-3 gap-2">
+          <button type="button" id="qc-preset-tp" class="p-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition text-center">
+            Hit Target
+            <span id="qc-tp-val" class="block font-mono text-[11px] text-emerald-400 mt-0.5">$86.00</span>
+          </button>
+          <button type="button" id="qc-preset-be" class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-semibold transition text-center">
+            Breakeven
+            <span id="qc-be-val" class="block font-mono text-[11px] text-slate-400 mt-0.5">$83.68</span>
+          </button>
+          <button type="button" id="qc-preset-sl" class="p-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-semibold transition text-center">
+            Stopped Out
+            <span id="qc-sl-val" class="block font-mono text-[11px] text-rose-400 mt-0.5">$82.65</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+        <div>
+          <label for="qc-exit-price" class="block text-xs font-medium text-slate-300 mb-1">Exit Price ($)</label>
+          <input type="number" step="0.01" id="qc-exit-price" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-emerald-500" placeholder="e.g. 84.59" />
+        </div>
+        <div>
+          <label for="qc-status" class="block text-xs font-medium text-slate-300 mb-1">Outcome Status</label>
+          <select id="qc-status" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500">
+            <option value="Win">Win (Green)</option>
+            <option value="Loss">Loss (Red)</option>
+            <option value="Breakeven">Breakeven</option>
+            <option value="Open">Keep Open</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Rule 5 Verification on Close -->
+      <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 mb-4">
+        <label class="flex items-start gap-2.5 cursor-pointer">
+          <input type="checkbox" id="qc-rule5" checked class="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500" />
+          <span class="text-xs text-slate-300">
+            <strong class="text-white">Rule #5 Check (+2 pts):</strong> Followed exit plan without emotional early exit or stop widening.
+          </span>
+        </label>
+      </div>
+
+      <div id="qc-preview" class="text-xs font-mono text-slate-300 bg-slate-800/60 rounded-xl px-3 py-2 mb-5 flex items-center justify-between">
+        <span>Estimated P&amp;L:</span>
+        <span id="qc-preview-val" class="font-bold text-slate-200">$0.00 (0 ticks)</span>
+      </div>
+
+      <div class="flex justify-end gap-3">
+        <button type="button" onclick="closeQuickModal()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium transition">
+          Cancel
+        </button>
+        <button type="button" id="qc-save-btn" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition shadow-lg shadow-emerald-950/50">
+          Save Trade Update
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Container -->
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Top Header Bar -->
+    <header class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div class="space-y-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="px-2.5 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-mono text-xs font-semibold">
+            MCLmain / MCLF7
+          </span>
+          <span class="px-2.5 py-0.5 rounded-lg bg-slate-800 text-slate-300 font-mono text-xs">
+            $1.00 / Tick &bull; 1-Contract Swing
+          </span>
+          <span class="px-2.5 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-xs">
+            Paper Regime
+          </span>
+        </div>
+        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-white">
+          Micro WTI Crude Oil — Execution Log &amp; Scorecard
+        </h1>
+        <p class="text-xs sm:text-sm text-slate-400">
+          1-Hour / Daily EMA &amp; Trendline Strategy &bull; Disciplined 20-Trade Benchmark Before Live Capital
+        </p>
+      </div>
+
+      <!-- Starting Balance, Fee Toggle & Backup Actions -->
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex items-center gap-2">
+          <label for="starting-balance-input" class="text-xs text-slate-400 whitespace-nowrap">Start TAV ($)</label>
+          <input type="number" step="0.01" id="starting-balance-input" class="w-24 bg-transparent font-mono text-sm font-semibold text-white focus:outline-none border-b border-slate-700 focus:border-emerald-500 text-right" />
+        </div>
+
+        <label class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex items-center gap-2 cursor-pointer select-none">
+          <input type="checkbox" id="include-fees-toggle" class="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500" checked />
+          <span class="text-xs text-slate-300 whitespace-nowrap">Deduct ~$1.96 Fees</span>
+        </label>
+
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="exportJSON()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition" title="Download JSON backup">
+            Export
+          </button>
+          <label class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer" title="Restore from JSON backup">
+            Import
+            <input type="file" id="import-json-input" accept=".json" class="hidden" />
+          </label>
+          <button type="button" onclick="promptResetDefaults()" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-rose-950/60 border border-slate-800 hover:border-rose-800/60 text-xs font-medium text-slate-400 hover:text-rose-300 transition" title="Reset to initial Trade #1">
+            Reset
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- KPI Metrics & 20-Trade Graduation Progress -->
+    <section class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
+      <!-- Current Paper Balance -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="text-xs font-medium text-slate-400 mb-1">Current Paper TAV</div>
+        <div id="kpi-current-balance" class="text-lg sm:text-xl font-bold font-mono text-white">$1,520.48</div>
+        <div id="kpi-open-pnl" class="text-[11px] font-mono text-slate-400 mt-1">Closed Equity</div>
+      </div>
+
+      <!-- Net P&L ($ and Ticks) -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="text-xs font-medium text-slate-400 mb-1">Realized Net P&amp;L</div>
+        <div id="kpi-net-pnl" class="text-lg sm:text-xl font-bold font-mono text-slate-200">$0.00</div>
+        <div id="kpi-net-ticks" class="text-[11px] font-mono text-slate-400 mt-1">0 ticks realized</div>
+      </div>
+
+      <!-- Win Rate -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="text-xs font-medium text-slate-400 mb-1">Win Rate</div>
+        <div id="kpi-win-rate" class="text-lg sm:text-xl font-bold font-mono text-white">0.0%</div>
+        <div id="kpi-record" class="text-[11px] font-mono text-slate-400 mt-1">0W &bull; 0L &bull; 0BE</div>
+      </div>
+
+      <!-- Realized Win/Loss Ratio -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-1">
+          <span class="text-xs font-medium text-slate-400">Win / Loss Ratio</span>
+          <span class="text-[10px] font-mono text-slate-500">Goal &ge;1.8:1</span>
+        </div>
+        <div id="kpi-wl-ratio" class="text-lg sm:text-xl font-bold font-mono text-slate-200">—</div>
+        <div id="kpi-avg-win-loss" class="text-[11px] font-mono text-slate-400 mt-1">Avg W: $0 / L: $0</div>
+      </div>
+
+      <!-- Average Rule Score -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-1">
+          <span class="text-xs font-medium text-slate-400">Avg Rule Score</span>
+          <span class="text-[10px] font-mono text-slate-500">Goal &ge;8.5</span>
+        </div>
+        <div id="kpi-rule-score" class="text-lg sm:text-xl font-bold font-mono text-emerald-400">10.0 / 10</div>
+        <div id="kpi-rule-pct" class="text-[11px] font-mono text-emerald-400/80 mt-1">100% Discipline</div>
+      </div>
+
+      <!-- 20-Trade Graduation Benchmark -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 col-span-2 md:col-span-1">
+        <div class="flex items-center justify-between mb-1">
+          <span class="text-xs font-medium text-slate-400">20-Trade Goal</span>
+          <span id="kpi-grad-pct" class="text-[11px] font-mono font-semibold text-emerald-400">0%</span>
+        </div>
+        <div id="kpi-grad-count" class="text-lg sm:text-xl font-bold font-mono text-white">0 / 20</div>
+        <div class="w-full bg-slate-800 rounded-full h-2 mt-2 overflow-hidden">
+          <div id="kpi-grad-bar" class="bg-emerald-500 h-2 rounded-full transition-all duration-500" style="width: 0%"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Interactive Chart Section -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+            <span>Trade Execution &amp; P&amp;L Performance Chart</span>
+            <span id="chart-badge" class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-800 text-slate-300">
+              Green = Win / High Rule Score &bull; Red = Loss / Violation
+            </span>
+          </h2>
+          <p id="chart-subtitle" class="text-xs text-slate-400 mt-0.5">
+            Hover or tap any trade bar to inspect exact P&amp;L, tick capture, and 10-point rule adherence.
+          </p>
+        </div>
+
+        <!-- Chart Mode Toggle -->
+        <div class="inline-flex rounded-xl bg-slate-950 p-1 border border-slate-800 self-start">
+          <button type="button" id="btn-chart-bars" onclick="setChartMode('bars')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-emerald-600 text-white shadow">
+            Execution Bars
+          </button>
+          <button type="button" id="btn-chart-equity" onclick="setChartMode('equity')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-400 hover:text-white">
+            Equity Curve
+          </button>
+        </div>
+      </div>
+
+      <!-- Legend -->
+      <div class="flex flex-wrap items-center gap-4 text-xs text-slate-400 mb-3">
+        <div class="flex items-center gap-1.5">
+          <span class="w-3 h-3 rounded-sm bg-emerald-500 inline-block"></span>
+          <span>Winning / Clean Execution</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="w-3 h-3 rounded-sm bg-rose-500 inline-block"></span>
+          <span>Loss / Rule Violation</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="w-3 h-3 rounded-sm bg-amber-400 inline-block"></span>
+          <span>Open / Planned Potential</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="w-3 h-3 rounded-sm bg-slate-400 inline-block"></span>
+          <span>Breakeven</span>
+        </div>
+      </div>
+
+      <!-- Responsive Canvas Container -->
+      <div id="chart-wrapper" class="relative w-full h-64 sm:h-72 bg-slate-950/80 border border-slate-800/90 rounded-xl overflow-hidden">
+        <canvas id="execution-chart" class="w-full h-full block"></canvas>
+        <!-- Floating Tooltip -->
+        <div id="chart-tooltip" class="hidden pointer-events-none absolute z-20 bg-slate-900/95 border border-slate-700 rounded-xl p-3 shadow-2xl text-xs max-w-[240px]"></div>
+      </div>
+    </section>
+
+    <!-- Two-Column Workspace: Add/Edit Trade Form + Trade Log Table -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <!-- Left Column (5 cols): Add / Edit Trade Form & 5-Rule Scorecard -->
+      <section class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h2 id="form-heading" class="text-base sm:text-lg font-bold text-white">Log New Paper Trade</h2>
+            <p class="text-xs text-slate-400">Auto-calculates MCL ticks ($1.00/tick) &amp; R:R ratio</p>
+          </div>
+          <button type="button" id="cancel-edit-btn" onclick="resetForm()" class="hidden px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 transition">
+            Cancel Edit
+          </button>
+        </div>
+
+        <form id="trade-form" class="space-y-4">
+          <input type="hidden" id="edit-trade-id" value="" />
+
+          <!-- Date/Time & Direction -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="f-datetime" class="block text-xs font-medium text-slate-300 mb-1">Date &amp; Time (CST)</label>
+              <input type="text" id="f-datetime" required class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs sm:text-sm font-mono text-white focus:outline-none focus:border-emerald-500" placeholder="Dec 7, 2026 8:00 AM" />
+            </div>
+            <div>
+              <label for="f-direction" class="block text-xs font-medium text-slate-300 mb-1">Direction</label>
+              <select id="f-direction" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-semibold text-white focus:outline-none focus:border-emerald-500">
+                <option value="Long">Long (Buy)</option>
+                <option value="Short">Short (Sell)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Contracts & Status -->
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="f-contracts" class="block text-xs font-medium text-slate-300 mb-1">Contracts (Cap: 1)</label>
+              <input type="number" min="1" max="10" step="1" id="f-contracts" value="1" required class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-emerald-500" />
+              <p id="contract-warning" class="hidden text-[11px] text-rose-400 mt-1 font-medium">
+                Warning: Exceeds 1-contract rule (-2 pts).
+              </p>
+            </div>
+            <div>
+              <label for="f-status" class="block text-xs font-medium text-slate-300 mb-1">Trade Status</label>
+              <select id="f-status" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-semibold text-white focus:outline-none focus:border-emerald-500">
+                <option value="Open">Open (Active)</option>
+                <option value="Win">Win (Closed Green)</option>
+                <option value="Loss">Loss (Closed Red)</option>
+                <option value="Breakeven">Breakeven</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Price Levels: Entry, Stop-Loss, Take-Profit, Exit -->
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="f-entry" class="block text-xs font-medium text-slate-300 mb-1">Entry Price ($)</label>
+              <input type="number" step="0.01" id="f-entry" required class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-emerald-500" placeholder="83.65" />
+            </div>
+            <div>
+              <label for="f-stop" class="block text-xs font-medium text-slate-300 mb-1">Stop-Loss ($)</label>
+              <input type="number" step="0.01" id="f-stop" required class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono text-rose-300 focus:outline-none focus:border-rose-500" placeholder="82.65" />
+            </div>
+            <div>
+              <label for="f-target" class="block text-xs font-medium text-slate-300 mb-1">Take-Profit ($)</label>
+              <input type="number" step="0.01" id="f-target" required class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono text-emerald-300 focus:outline-none focus:border-emerald-500" placeholder="86.00" />
+            </div>
+            <div>
+              <label for="f-exit" class="block text-xs font-medium text-slate-300 mb-1">Exit Price (If Closed)</label>
+              <input type="number" step="0.01" id="f-exit" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-emerald-500" placeholder="Blank if Open" />
+            </div>
+          </div>
+
+          <!-- Live Calculation Box -->
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-slate-400">Planned Risk / Reward:</span>
+              <span id="calc-risk-reward-ticks" class="font-mono text-slate-200">0 ticks / 0 ticks</span>
+            </div>
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-slate-400">Planned R:R Ratio:</span>
+              <span id="calc-rr-badge" class="font-mono font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-300">0.00 : 1</span>
+            </div>
+            <div class="flex items-center justify-between text-xs pt-1 border-t border-slate-800/80">
+              <span class="text-slate-400">Realized / Open P&amp;L:</span>
+              <span id="calc-realized-pnl" class="font-mono font-bold text-slate-200">Pending</span>
+            </div>
+          </div>
+
+          <!-- 5-Rule Execution Scorecard (2 pts each = 10 pts) -->
+          <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-300">10-Point Rule Scorecard</span>
+              <span id="form-score-badge" class="font-mono text-xs font-bold px-2.5 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-400">
+                10 / 10 pts
+              </span>
+            </div>
+
+            <label class="flex items-start gap-2.5 cursor-pointer text-xs text-slate-300 hover:text-white">
+              <input type="checkbox" id="rule-1" checked class="rule-checkbox mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500" />
+              <span><strong>1. Strict 1-Contract Cap</strong> (+2 pts)</span>
+            </label>
+
+            <label class="flex items-start gap-2.5 cursor-pointer text-xs text-slate-300 hover:text-white">
+              <input type="checkbox" id="rule-2" checked class="rule-checkbox mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500" />
+              <span><strong>2. 1h / Daily Level or EMA Confirmation</strong> (+2 pts)</span>
+            </label>
+
+            <label class="flex items-start gap-2.5 cursor-pointer text-xs text-slate-300 hover:text-white">
+              <input type="checkbox" id="rule-3" checked class="rule-checkbox mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500" />
+              <span><strong>3. Hard Stop Attached at Entry</strong> (+2 pts)</span>
+            </label>
+
+            <label class="flex items-start gap-2.5 cursor-pointer text-xs text-slate-300 hover:text-white">
+              <input type="checkbox" id="rule-4" checked class="rule-checkbox mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500" />
+              <span><strong>4. Minimum 2.0 : 1 Planned R:R</strong> (+2 pts)</span>
+            </label>
+
+            <label class="flex items-start gap-2.5 cursor-pointer text-xs text-slate-300 hover:text-white">
+              <input type="checkbox" id="rule-5" checked class="rule-checkbox mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500" />
+              <span><strong>5. No Emotional Early Exit / Widening</strong> (+2 pts)</span>
+            </label>
+          </div>
+
+          <!-- Trade Notes -->
+          <div>
+            <label for="f-notes" class="block text-xs font-medium text-slate-300 mb-1">Setup &amp; Execution Notes</label>
+            <textarea id="f-notes" rows="2" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500" placeholder="e.g., 1h 20 EMA reclaim off rising trendline; trailing to BE at 1h 200 EMA..."></textarea>
+          </div>
+
+          <button type="submit" id="submit-trade-btn" class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition shadow-lg shadow-emerald-950/60">
+            Save Paper Trade
+          </button>
+        </form>
+      </section>
+
+      <!-- Right Column (7 cols): Trade History Log -->
+      <section class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 class="text-base sm:text-lg font-bold text-white">Paper Trade History Log</h2>
+            <p class="text-xs text-slate-400">Click <span class="text-amber-300 font-medium">Close / Update</span> on active trades to log exits in one tap</p>
+          </div>
+
+          <!-- Filter Pills -->
+          <div class="inline-flex rounded-xl bg-slate-950 p-1 border border-slate-800 self-start">
+            <button type="button" onclick="setFilter('all')" data-filter="all" class="filter-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 text-white">All</button>
+            <button type="button" onclick="setFilter('Open')" data-filter="Open" class="filter-btn px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white">Open</button>
+            <button type="button" onclick="setFilter('Win')" data-filter="Win" class="filter-btn px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white">Wins</button>
+            <button type="button" onclick="setFilter('Loss')" data-filter="Loss" class="filter-btn px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white">Losses</button>
+          </div>
+        </div>
+
+        <!-- Trade Cards / Responsive Table List -->
+        <div id="trades-list" class="space-y-3"></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * MCL Paper Trading Log & Execution Scorecard
+     * Single-file application with localStorage persistence, interactive HTML5 Canvas
+     * green/red execution bar & equity charts, and automatic MCL tick math ($1.00/tick).
+     */
+
+    const STORAGE_KEY = 'mcl_paper_trading_log_v1';
+    const SETTINGS_KEY = 'mcl_paper_trading_settings_v1';
+    const FEE_PER_ROUND_TRIP = 1.96; // Typical Webull MCL round-trip exchange/brokerage fee
+
+    // Default initial state pre-loaded with Trade #1 from Sunday Dec 6, 2026 7:30 PM CST
+    const DEFAULT_SETTINGS = {
+      startingBalance: 1520.48,
+      includeFees: true,
+    };
+
+    const DEFAULT_TRADES = [
+      {
+        id: 'trade-1',
+        number: 1,
+        datetime: 'Dec 6, 2026 — 7:30 PM CST',
+        direction: 'Long',
+        contracts: 1,
+        entry: 83.65,
+        stop: 82.65,
+        target: 86.00,
+        exit: null,
+        status: 'Open',
+        rules: [true, true, true, true, true],
+        notes: '1h 20 EMA (83.27) reclaim after Friday 81.66 low; 2.35:1 R:R targeting Daily 200 EMA / 86.00. Trail stop to BE ($83.68) at 84.53–84.59.',
+      },
+    ];
+
+    let trades = [];
+    let settings = { ...DEFAULT_SETTINGS };
+    let chartMode = 'bars'; // 'bars' | 'equity'
+    let activeFilter = 'all';
+    let chartHitboxes = [];
+    let quickCloseTradeId = null;
+
+    // --- Initialization ---
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      initFormDefaults();
+      bindEvents();
+      renderAll();
+    });
+
+    window.addEventListener('resize', () => {
+      drawChart();
+    });
+
+    function loadState() {
+      try {
+        const savedSettings = localStorage.getItem(SETTINGS_KEY);
+        if (savedSettings) {
+          settings = { ...DEFAULT_SETTINGS, ...JSON.parse(savedSettings) };
+        }
+        const savedTrades = localStorage.getItem(STORAGE_KEY);
+        if (savedTrades) {
+          trades = JSON.parse(savedTrades);
+        } else {
+          trades = JSON.parse(JSON.stringify(DEFAULT_TRADES));
+          saveState();
+        }
+      } catch (err) {
+        console.error('Error loading localStorage:', err);
+        trades = JSON.parse(JSON.stringify(DEFAULT_TRADES));
+      }
+
+      document.getElementById('starting-balance-input').value = settings.startingBalance.toFixed(2);
+      document.getElementById('include-fees-toggle').checked = settings.includeFees;
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(trades));
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch (err) {
+        showToast('Unable to save to browser storage.', 'error');
+      }
+    }
+
+    function initFormDefaults() {
+      const now = new Date();
+      const formatted = now.toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      }) + ' CST';
+      document.getElementById('f-datetime').value = formatted;
+      updateFormCalculations();
+      updateFormScoreBadge();
+    }
+
+    function bindEvents() {
+      // Starting balance & fee toggle
+      document.getElementById('starting-balance-input').addEventListener('change', (e) => {
+        const val = parseFloat(e.target.value);
+        if (!isNaN(val) && val >= 0) {
+          settings.startingBalance = val;
+          saveState();
+          renderAll();
+          showToast('Starting paper balance updated.', 'success');
+        }
+      });
+
+      document.getElementById('include-fees-toggle').addEventListener('change', (e) => {
+        settings.includeFees = e.target.checked;
+        saveState();
+        renderAll();
+      });
+
+      // Form inputs live recalculation
+      ['f-direction', 'f-contracts', 'f-entry', 'f-stop', 'f-target', 'f-exit', 'f-status'].forEach((id) => {
+        document.getElementById(id).addEventListener('input', () => {
+          if (id === 'f-contracts') {
+            const c = parseInt(document.getElementById('f-contracts').value, 10) || 1;
+            const warn = document.getElementById('contract-warning');
+            const r1 = document.getElementById('rule-1');
+            if (c > 1) {
+              warn.classList.remove('hidden');
+              r1.checked = false;
+            } else {
+              warn.classList.add('hidden');
+              r1.checked = true;
+            }
+            updateFormScoreBadge();
+          }
+          updateFormCalculations();
+        });
+      });
+
+      // Rule checkboxes
+      document.querySelectorAll('.rule-checkbox').forEach((cb) => {
+        cb.addEventListener('change', updateFormScoreBadge);
+      });
+
+      // Form submit
+      document.getElementById('trade-form').addEventListener('submit', handleFormSubmit);
+
+      // JSON Import
+      document.getElementById('import-json-input').addEventListener('change', handleImportJSON);
+
+      // Quick Close Modal inputs
+      document.getElementById('qc-exit-price').addEventListener('input', updateQuickClosePreview);
+      document.getElementById('qc-status').addEventListener('change', updateQuickClosePreview);
+      document.getElementById('qc-save-btn').addEventListener('click', saveQuickClose);
+
+      // Canvas hover/touch tooltips
+      const canvas = document.getElementById('execution-chart');
+      canvas.addEventListener('mousemove', handleCanvasHover);
+      canvas.addEventListener('mouseleave', () => {
+        document.getElementById('chart-tooltip').classList.add('hidden');
+      });
+      canvas.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches[0]) {
+          handleCanvasHover(e.touches[0]);
+        }
+      }, { passive: true });
+    }
+
+    // --- MCL Calculation Helpers ($0.01 = 1 tick = $1.00 per contract) ---
+    function calculateTradeMetrics(trade) {
+      const dir = trade.direction === 'Short' ? -1 : 1;
+      const contracts = Math.max(1, parseInt(trade.contracts, 10) || 1);
+      const entry = parseFloat(trade.entry) || 0;
+      const stop = parseFloat(trade.stop) || 0;
+      const target = parseFloat(trade.target) || 0;
+      const exit = trade.exit !== null && trade.exit !== '' && !isNaN(parseFloat(trade.exit))
+        ? parseFloat(trade.exit)
+        : null;
+
+      // Ticks = price difference * 100
+      const riskTicks = Math.round(Math.abs(entry - stop) * 100);
+      const rewardTicks = Math.round(Math.abs(target - entry) * 100);
+      const rrRatio = riskTicks > 0 ? rewardTicks / riskTicks : 0;
+
+      const feeDeduction = settings.includeFees ? FEE_PER_ROUND_TRIP * contracts : 0;
+
+      let realizedTicks = 0;
+      let grossPnl = 0;
+      let netPnl = 0;
+
+      if (trade.status !== 'Open' && exit !== null) {
+        realizedTicks = Math.round((exit - entry) * dir * 100);
+        grossPnl = realizedTicks * 1.0 * contracts;
+        netPnl = grossPnl - feeDeduction;
+      } else {
+        // Planned potential if open
+        realizedTicks = rewardTicks;
+        grossPnl = rewardTicks * 1.0 * contracts;
+        netPnl = grossPnl - feeDeduction;
+      }
+
+      const ruleScore = Array.isArray(trade.rules)
+        ? trade.rules.reduce((sum, passed) => sum + (passed ? 2 : 0), 0)
+        : 10;
+
+      return {
+        riskTicks,
+        rewardTicks,
+        rrRatio,
+        realizedTicks,
+        grossPnl,
+        netPnl,
+        feeDeduction,
+        ruleScore,
+      };
+    }
+
+    function updateFormCalculations() {
+      const direction = document.getElementById('f-direction').value;
+      const contracts = parseInt(document.getElementById('f-contracts').value, 10) || 1;
+      const entry = parseFloat(document.getElementById('f-entry').value);
+      const stop = parseFloat(document.getElementById('f-stop').value);
+      const target = parseFloat(document.getElementById('f-target').value);
+      const exitRaw = document.getElementById('f-exit').value;
+      const status = document.getElementById('f-status').value;
+
+      const rrTicksEl = document.getElementById('calc-risk-reward-ticks');
+      const rrBadgeEl = document.getElementById('calc-rr-badge');
+      const pnlEl = document.getElementById('calc-realized-pnl');
+
+      if (isNaN(entry) || isNaN(stop) || isNaN(target)) {
+        rrTicksEl.textContent = '0 ticks / 0 ticks';
+        rrBadgeEl.textContent = '0.00 : 1';
+        pnlEl.textContent = 'Enter prices to calculate';
+        return;
+      }
+
+      const metrics = calculateTradeMetrics({
+        direction,
+        contracts,
+        entry,
+        stop,
+        target,
+        exit: exitRaw !== '' ? parseFloat(exitRaw) : null,
+        status,
+        rules: [],
+      });
+
+      rrTicksEl.textContent = `-${metrics.riskTicks} ticks ($${(metrics.riskTicks * contracts).toFixed(0)}) / +${metrics.rewardTicks} ticks ($${(metrics.rewardTicks * contracts).toFixed(0)})`;
+      rrBadgeEl.textContent = `${metrics.rrRatio.toFixed(2)} : 1`;
+
+      // Auto-sync Rule #4 (>= 2.0:1 R:R) when creating new trade
+      const editId = document.getElementById('edit-trade-id').value;
+      if (!editId) {
+        document.getElementById('rule-4').checked = metrics.rrRatio >= 1.99;
+        updateFormScoreBadge();
+      }
+
+      if (metrics.rrRatio >= 2.0) {
+        rrBadgeEl.className = 'font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400';
+      } else if (metrics.rrRatio >= 1.5) {
+        rrBadgeEl.className = 'font-mono font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300';
+      } else {
+        rrBadgeEl.className = 'font-mono font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400';
+      }
+
+      if (status === 'Open' || exitRaw === '') {
+        pnlEl.textContent = `Open (Target Potential: +$${metrics.netPnl.toFixed(2)})`;
+        pnlEl.className = 'font-mono font-bold text-amber-300';
+      } else {
+        const sign = metrics.netPnl >= 0 ? '+' : '';
+        pnlEl.textContent = `${sign}$${metrics.netPnl.toFixed(2)} (${metrics.realizedTicks >= 0 ? '+' : ''}${metrics.realizedTicks} ticks)`;
+        pnlEl.className = `font-mono font-bold ${metrics.netPnl > 0 ? 'text-emerald-400' : metrics.netPnl < 0 ? 'text-rose-400' : 'text-slate-300'}`;
+      }
+    }
+
+    function updateFormScoreBadge() {
+      const checks = [1, 2, 3, 4, 5].map((n) => document.getElementById(`rule-${n}`).checked);
+      const score = checks.reduce((acc, v) => acc + (v ? 2 : 0), 0);
+      const badge = document.getElementById('form-score-badge');
+      badge.textContent = `${score} / 10 pts`;
+      if (score >= 8) {
+        badge.className = 'font-mono text-xs font-bold px-2.5 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-400';
+      } else if (score >= 6) {
+        badge.className = 'font-mono text-xs font-bold px-2.5 py-0.5 rounded-lg bg-amber-500/20 text-amber-300';
+      } else {
+        badge.className = 'font-mono text-xs font-bold px-2.5 py-0.5 rounded-lg bg-rose-500/20 text-rose-400';
+      }
+    }
+
+    // --- Form Submission (Add or Edit) ---
+    function handleFormSubmit(e) {
+      e.preventDefault();
+      const editId = document.getElementById('edit-trade-id').value;
+      const datetime = document.getElementById('f-datetime').value.trim();
+      const direction = document.getElementById('f-direction').value;
+      const contracts = Math.max(1, parseInt(document.getElementById('f-contracts').value, 10) || 1);
+      const entry = parseFloat(document.getElementById('f-entry').value);
+      const stop = parseFloat(document.getElementById('f-stop').value);
+      const target = parseFloat(document.getElementById('f-target').value);
+      const exitVal = document.getElementById('f-exit').value;
+      let exit = exitVal !== '' ? parseFloat(exitVal) : null;
+      let status = document.getElementById('f-status').value;
+      const notes = document.getElementById('f-notes').value.trim();
+      const rules = [1, 2, 3, 4, 5].map((n) => document.getElementById(`rule-${n}`).checked);
+
+      if (isNaN(entry) || isNaN(stop) || isNaN(target)) {
+        showToast('Please enter valid numeric Entry, Stop-Loss, and Take-Profit prices.', 'error');
+        return;
+      }
+
+      if (status !== 'Open' && exit === null) {
+        showToast('Please enter an Exit Price when logging a closed trade.', 'error');
+        return;
+      }
+
+      if (status === 'Open' && exit !== null) {
+        // Automatically classify Win/Loss/Breakeven if an exit price is provided
+        const dir = direction === 'Short' ? -1 : 1;
+        const diff = (exit - entry) * dir;
+        status = diff > 0.001 ? 'Win' : diff < -0.001 ? 'Loss' : 'Breakeven';
+      }
+
+      if (editId) {
+        const idx = trades.findIndex((t) => t.id === editId);
+        if (idx !== -1) {
+          trades[idx] = {
+            ...trades[idx],
+            datetime,
+            direction,
+            contracts,
+            entry,
+            stop,
+            target,
+            exit,
+            status,
+            rules,
+            notes,
+          };
+          showToast(`Trade #${trades[idx].number} updated.`, 'success');
+        }
+      } else {
+        const nextNum = trades.length > 0 ? Math.max(...trades.map((t) => t.number)) + 1 : 1;
+        trades.push({
+          id: `trade-${Date.now()}`,
+          number: nextNum,
+          datetime,
+          direction,
+          contracts,
+          entry,
+          stop,
+          target,
+          exit,
+          status,
+          rules,
+          notes,
+        });
+        showToast(`Trade #${nextNum} added to paper log.`, 'success');
+      }
+
+      saveState();
+      resetForm();
+      renderAll();
+    }
+
+    function resetForm() {
+      document.getElementById('edit-trade-id').value = '';
+      document.getElementById('form-heading').textContent = 'Log New Paper Trade';
+      document.getElementById('submit-trade-btn').textContent = 'Save Paper Trade';
+      document.getElementById('cancel-edit-btn').classList.add('hidden');
+      document.getElementById('f-contracts').value = '1';
+      document.getElementById('contract-warning').classList.add('hidden');
+      document.getElementById('f-status').value = 'Open';
+      document.getElementById('f-entry').value = '';
+      document.getElementById('f-stop').value = '';
+      document.getElementById('f-target').value = '';
+      document.getElementById('f-exit').value = '';
+      document.getElementById('f-notes').value = '';
+      [1, 2, 3, 4, 5].forEach((n) => (document.getElementById(`rule-${n}`).checked = true));
+      initFormDefaults();
+    }
+
+    function editTrade(id) {
+      const trade = trades.find((t) => t.id === id);
+      if (!trade) return;
+
+      document.getElementById('edit-trade-id').value = trade.id;
+      document.getElementById('form-heading').textContent = `Edit Paper Trade #${trade.number}`;
+      document.getElementById('submit-trade-btn').textContent = `Update Trade #${trade.number}`;
+      document.getElementById('cancel-edit-btn').classList.remove('hidden');
+
+      document.getElementById('f-datetime').value = trade.datetime;
+      document.getElementById('f-direction').value = trade.direction;
+      document.getElementById('f-contracts').value = trade.contracts;
+      document.getElementById('f-status').value = trade.status;
+      document.getElementById('f-entry').value = trade.entry;
+      document.getElementById('f-stop').value = trade.stop;
+      document.getElementById('f-target').value = trade.target;
+      document.getElementById('f-exit').value = trade.exit !== null ? trade.exit : '';
+      document.getElementById('f-notes').value = trade.notes || '';
+
+      [1, 2, 3, 4, 5].forEach((n, i) => {
+        document.getElementById(`rule-${n}`).checked = trade.rules ? !!trade.rules[i] : true;
+      });
+
+      updateFormCalculations();
+      updateFormScoreBadge();
+      document.getElementById('trade-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function deleteTrade(id) {
+      const trade = trades.find((t) => t.id === id);
+      if (!trade) return;
+
+      showConfirm(
+        `Delete Trade #${trade.number}?`,
+        `This will permanently remove Trade #${trade.number} (${trade.direction} @ $${trade.entry.toFixed(2)}) from your log.`,
+        () => {
+          trades = trades.filter((t) => t.id !== id);
+          // Re-number sequentially
+          trades.forEach((t, idx) => (t.number = idx + 1));
+          saveState();
+          renderAll();
+          showToast('Trade deleted.', 'info');
+        }
+      );
+    }
+
+    // --- Quick Close / Update Modal ---
+    function openQuickClose(id) {
+      const trade = trades.find((t) => t.id === id);
+      if (!trade) return;
+      quickCloseTradeId = id;
+
+      const dir = trade.direction === 'Short' ? -1 : 1;
+      const bePrice = +(trade.entry + dir * 0.03).toFixed(2); // Entry + 3 ticks to cover fees
+
+      document.getElementById('qc-title').textContent = `Close / Update Trade #${trade.number}`;
+      document.getElementById('qc-summary').textContent = `${trade.direction.toUpperCase()} ${trade.contracts}x MCL @ $${trade.entry.toFixed(2)}  |  Stop: $${trade.stop.toFixed(2)}  |  Target: $${trade.target.toFixed(2)}`;
+
+      document.getElementById('qc-tp-val').textContent = `$${trade.target.toFixed(2)}`;
+      document.getElementById('qc-be-val').textContent = `$${bePrice.toFixed(2)}`;
+      document.getElementById('qc-sl-val').textContent = `$${trade.stop.toFixed(2)}`;
+
+      document.getElementById('qc-preset-tp').onclick = () => {
+        document.getElementById('qc-exit-price').value = trade.target.toFixed(2);
+        document.getElementById('qc-status').value = 'Win';
+        document.getElementById('qc-rule5').checked = true;
+        updateQuickClosePreview();
+      };
+
+      document.getElementById('qc-preset-be').onclick = () => {
+        document.getElementById('qc-exit-price').value = bePrice.toFixed(2);
+        document.getElementById('qc-status').value = 'Breakeven';
+        document.getElementById('qc-rule5').checked = true;
+        updateQuickClosePreview();
+      };
+
+      document.getElementById('qc-preset-sl').onclick = () => {
+        document.getElementById('qc-exit-price').value = trade.stop.toFixed(2);
+        document.getElementById('qc-status').value = 'Loss';
+        document.getElementById('qc-rule5').checked = true;
+        updateQuickClosePreview();
+      };
+
+      document.getElementById('qc-exit-price').value = trade.exit !== null ? trade.exit.toFixed(2) : trade.target.toFixed(2);
+      document.getElementById('qc-status').value = trade.status !== 'Open' ? trade.status : 'Win';
+      document.getElementById('qc-rule5').checked = trade.rules ? !!trade.rules[4] : true;
+
+      updateQuickClosePreview();
+      const modal = document.getElementById('quick-close-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeQuickModal() {
+      const modal = document.getElementById('quick-close-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      quickCloseTradeId = null;
+    }
+
+    function updateQuickClosePreview() {
+      const trade = trades.find((t) => t.id === quickCloseTradeId);
+      if (!trade) return;
+
+      const exitPrice = parseFloat(document.getElementById('qc-exit-price').value);
+      const status = document.getElementById('qc-status').value;
+      const previewEl = document.getElementById('qc-preview-val');
+
+      if (status === 'Open' || isNaN(exitPrice)) {
+        previewEl.textContent = 'Remaining Open';
+        previewEl.className = 'font-bold text-amber-300';
+        return;
+      }
+
+      const metrics = calculateTradeMetrics({
+        ...trade,
+        exit: exitPrice,
+        status,
+      });
+
+      const sign = metrics.netPnl >= 0 ? '+' : '';
+      previewEl.textContent = `${sign}$${metrics.netPnl.toFixed(2)} (${metrics.realizedTicks >= 0 ? '+' : ''}${metrics.realizedTicks} ticks)`;
+      previewEl.className = `font-bold ${metrics.netPnl > 0 ? 'text-emerald-400' : metrics.netPnl < 0 ? 'text-rose-400' : 'text-slate-200'}`;
+    }
+
+    function saveQuickClose() {
+      const trade = trades.find((t) => t.id === quickCloseTradeId);
+      if (!trade) return;
+
+      const exitPrice = parseFloat(document.getElementById('qc-exit-price').value);
+      const status = document.getElementById('qc-status').value;
+      const rule5Passed = document.getElementById('qc-rule5').checked;
+
+      if (status !== 'Open' && isNaN(exitPrice)) {
+        showToast('Please enter a valid Exit Price.', 'error');
+        return;
+      }
+
+      trade.exit = status === 'Open' ? null : exitPrice;
+      trade.status = status;
+      if (!Array.isArray(trade.rules)) trade.rules = [true, true, true, true, true];
+      trade.rules[4] = rule5Passed;
+
+      saveState();
+      closeQuickModal();
+      renderAll();
+      showToast(`Trade #${trade.number} updated (${status}).`, 'success');
+    }
+
+    // --- Render Dashboard KPIs, Trade List, and Interactive Chart ---
+    function renderAll() {
+      renderKPIs();
+      renderTradesList();
+      drawChart();
+    }
+
+    function renderKPIs() {
+      const closedTrades = trades.filter((t) => t.status !== 'Open');
+      const openTrades = trades.filter((t) => t.status === 'Open');
+
+      let realizedNetPnl = 0;
+      let realizedTicksTotal = 0;
+      let wins = 0;
+      let losses = 0;
+      let breakevens = 0;
+      let grossWinDollars = 0;
+      let grossLossDollars = 0;
+
+      closedTrades.forEach((t) => {
+        const m = calculateTradeMetrics(t);
+        realizedNetPnl += m.netPnl;
+        realizedTicksTotal += m.realizedTicks;
+        if (t.status === 'Win' || m.netPnl > 0.5) {
+          wins++;
+          grossWinDollars += Math.max(0, m.netPnl);
+        } else if (t.status === 'Loss' || m.netPnl < -2.5) {
+          losses++;
+          grossLossDollars += Math.abs(Math.min(0, m.netPnl));
+        } else {
+          breakevens++;
+        }
+      });
+
+      const currentBalance = settings.startingBalance + realizedNetPnl;
+      const totalRuleScore = trades.reduce((sum, t) => sum + calculateTradeMetrics(t).ruleScore, 0);
+      const avgRuleScore = trades.length > 0 ? totalRuleScore / trades.length : 10;
+
+      // Current Balance
+      document.getElementById('kpi-current-balance').textContent = `$${currentBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      document.getElementById('kpi-open-pnl').textContent = openTrades.length > 0
+        ? `${openTrades.length} active paper position`
+        : 'All positions flat';
+
+      // Net P&L
+      const netPnlEl = document.getElementById('kpi-net-pnl');
+      const sign = realizedNetPnl >= 0 ? '+' : '-';
+      netPnlEl.textContent = `${realizedNetPnl === 0 ? '' : sign}$${Math.abs(realizedNetPnl).toFixed(2)}`;
+      netPnlEl.className = `text-lg sm:text-xl font-bold font-mono ${realizedNetPnl > 0 ? 'text-emerald-400' : realizedNetPnl < 0 ? 'text-rose-400' : 'text-slate-200'}`;
+      document.getElementById('kpi-net-ticks').textContent = `${realizedTicksTotal >= 0 ? '+' : ''}${realizedTicksTotal} ticks realized`;
+
+      // Win Rate
+      const decisiveCount = wins + losses;
+      const winRate = decisiveCount > 0 ? (wins / decisiveCount) * 100 : 0;
+      document.getElementById('kpi-win-rate').textContent = `${winRate.toFixed(1)}%`;
+      document.getElementById('kpi-record').textContent = `${wins}W • ${losses}L • ${breakevens}BE`;
+
+      // Win / Loss Ratio
+      const avgWin = wins > 0 ? grossWinDollars / wins : 0;
+      const avgLoss = losses > 0 ? grossLossDollars / losses : 0;
+      const wlEl = document.getElementById('kpi-wl-ratio');
+      if (wins > 0 && losses > 0) {
+        const ratio = avgWin / avgLoss;
+        wlEl.textContent = `${ratio.toFixed(2)} : 1`;
+        wlEl.className = `text-lg sm:text-xl font-bold font-mono ${ratio >= 1.8 ? 'text-emerald-400' : 'text-amber-300'}`;
+      } else if (wins > 0 && losses === 0) {
+        wlEl.textContent = `${wins}.00 : 0`;
+        wlEl.className = 'text-lg sm:text-xl font-bold font-mono text-emerald-400';
+      } else {
+        wlEl.textContent = '—';
+        wlEl.className = 'text-lg sm:text-xl font-bold font-mono text-slate-300';
+      }
+      document.getElementById('kpi-avg-win-loss').textContent = `Avg W: $${avgWin.toFixed(0)} / L: $${avgLoss.toFixed(0)}`;
+
+      // Rule Score
+      const ruleEl = document.getElementById('kpi-rule-score');
+      ruleEl.textContent = `${avgRuleScore.toFixed(1)} / 10`;
+      ruleEl.className = `text-lg sm:text-xl font-bold font-mono ${avgRuleScore >= 8.5 ? 'text-emerald-400' : avgRuleScore >= 7 ? 'text-amber-300' : 'text-rose-400'}`;
+      document.getElementById('kpi-rule-pct').textContent = `${Math.round(avgRuleScore * 10)}% Adherence`;
+
+      // 20-Trade Graduation Benchmark
+      const completed = closedTrades.length;
+      const pct = Math.min(100, Math.round((completed / 20) * 100));
+      document.getElementById('kpi-grad-count').textContent = `${completed} / 20`;
+      document.getElementById('kpi-grad-pct').textContent = `${pct}%`;
+      document.getElementById('kpi-grad-bar').style.width = `${pct}%`;
+    }
+
+    function setFilter(filter) {
+      activeFilter = filter;
+      document.querySelectorAll('.filter-btn').forEach((btn) => {
+        if (btn.dataset.filter === filter) {
+          btn.className = 'filter-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 text-white';
+        } else {
+          btn.className = 'filter-btn px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white';
+        }
+      });
+      renderTradesList();
+    }
+
+    function renderTradesList() {
+      const container = document.getElementById('trades-list');
+      const filtered = activeFilter === 'all'
+        ? [...trades].reverse()
+        : [...trades].filter((t) => t.status === activeFilter).reverse();
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="bg-slate-950/60 border border-dashed border-slate-800 rounded-2xl p-8 text-center">
+            <p class="text-sm text-slate-400">No trades match this filter yet.</p>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = filtered.map((t) => {
+        const m = calculateTradeMetrics(t);
+        const isWin = t.status === 'Win';
+        const isLoss = t.status === 'Loss';
+        const isOpen = t.status === 'Open';
+
+        let borderAccent = 'border-slate-800';
+        let statusBadge = 'bg-slate-800 text-slate-300';
+        let pnlDisplay = '';
+
+        if (isWin) {
+          borderAccent = 'border-emerald-500/40';
+          statusBadge = 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
+          pnlDisplay = `<span class="text-emerald-400 font-bold font-mono">+$${m.netPnl.toFixed(2)} (+${m.realizedTicks}t)</span>`;
+        } else if (isLoss) {
+          borderAccent = 'border-rose-500/40';
+          statusBadge = 'bg-rose-500/20 text-rose-400 border border-rose-500/30';
+          pnlDisplay = `<span class="text-rose-400 font-bold font-mono">-$${Math.abs(m.netPnl).toFixed(2)} (${m.realizedTicks}t)</span>`;
+        } else if (isOpen) {
+          borderAccent = 'border-amber-500/40';
+          statusBadge = 'bg-amber-500/20 text-amber-300 border border-amber-500/30';
+          pnlDisplay = `<span class="text-amber-300 font-bold font-mono">OPEN (Target +$${m.netPnl.toFixed(2)})</span>`;
+        } else {
+          borderAccent = 'border-slate-700';
+          statusBadge = 'bg-slate-700/60 text-slate-200 border border-slate-600';
+          const sign = m.netPnl >= 0 ? '+' : '-';
+          pnlDisplay = `<span class="text-slate-300 font-bold font-mono">${sign}$${Math.abs(m.netPnl).toFixed(2)} (${m.realizedTicks}t)</span>`;
+        }
+
+        const ruleColor = m.ruleScore >= 8
+          ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
+          : m.ruleScore >= 6
+          ? 'text-amber-300 bg-amber-500/10 border-amber-500/30'
+          : 'text-rose-400 bg-rose-500/10 border-rose-500/30';
+
+        return `
+          <article class="bg-slate-950/90 border ${borderAccent} rounded-2xl p-4 transition hover:border-slate-600">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800/80">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-800 text-white">
+                  #${t.number}
+                </span>
+                <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded ${t.direction === 'Long' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'}">
+                  ${t.direction.toUpperCase()} ${t.contracts}x
+                </span>
+                <span class="text-xs font-mono text-slate-400">${t.datetime}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-lg border ${ruleColor}">
+                  Score: ${m.ruleScore}/10
+                </span>
+                <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-lg ${statusBadge}">
+                  ${t.status.toUpperCase()}
+                </span>
+              </div>
+            </div>
+
+            <!-- Price Grid -->
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 py-3 text-xs font-mono">
+              <div>
+                <span class="block text-[10px] text-slate-500 uppercase">Entry</span>
+                <span class="text-white font-semibold">$${t.entry.toFixed(2)}</span>
+              </div>
+              <div>
+                <span class="block text-[10px] text-slate-500 uppercase">Stop (-${m.riskTicks}t)</span>
+                <span class="text-rose-300">$${t.stop.toFixed(2)}</span>
+              </div>
+              <div>
+                <span class="block text-[10px] text-slate-500 uppercase">Target (+${m.rewardTicks}t)</span>
+                <span class="text-emerald-300">$${t.target.toFixed(2)}</span>
+              </div>
+              <div>
+                <span class="block text-[10px] text-slate-500 uppercase">Planned R:R</span>
+                <span class="${m.rrRatio >= 2 ? 'text-emerald-400' : 'text-amber-300'} font-semibold">${m.rrRatio.toFixed(2)}:1</span>
+              </div>
+              <div class="col-span-2 sm:col-span-1">
+                <span class="block text-[10px] text-slate-500 uppercase">${t.exit !== null ? `Exit ($${t.exit.toFixed(2)})` : 'Result'}</span>
+                ${pnlDisplay}
+              </div>
+            </div>
+
+            ${t.notes ? `<p class="text-xs text-slate-300 bg-slate-900/90 border border-slate-800/80 rounded-xl px-3 py-2 mb-3">${escapeHTML(t.notes)}</p>` : ''}
+
+            <div class="flex flex-wrap items-center justify-end gap-2">
+              <button type="button" onclick="openQuickClose('${t.id}')" class="px-3 py-1.5 rounded-xl ${isOpen ? 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'} text-xs font-semibold transition">
+                ${isOpen ? 'Close / Update Trade' : 'Update Exit'}
+              </button>
+              <button type="button" onclick="editTrade('${t.id}')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition">
+                Edit
+              </button>
+              <button type="button" onclick="deleteTrade('${t.id}')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-rose-950/60 border border-slate-800 text-slate-400 hover:text-rose-300 text-xs font-medium transition">
+                Delete
+              </button>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    // --- Interactive HTML5 Canvas Chart (Green/Red Execution Bars & Cumulative Equity Curve) ---
+    function setChartMode(mode) {
+      chartMode = mode;
+      const btnBars = document.getElementById('btn-chart-bars');
+      const btnEquity = document.getElementById('btn-chart-equity');
+      const subtitle = document.getElementById('chart-subtitle');
+
+      if (mode === 'bars') {
+        btnBars.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-emerald-600 text-white shadow';
+        btnEquity.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-400 hover:text-white';
+        subtitle.textContent = 'Green bars = winning/disciplined trades; Crimson red bars = losses or rule violations; Amber = open potential.';
+      } else {
+        btnEquity.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-emerald-600 text-white shadow';
+        btnBars.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-400 hover:text-white';
+        subtitle.textContent = 'Cumulative paper account balance starting from your initial TAV, with green/red markers per trade.';
+      }
+      drawChart();
+    }
+
+    function drawChart() {
+      const canvas = document.getElementById('execution-chart');
+      const wrapper = document.getElementById('chart-wrapper');
+      if (!canvas || !wrapper) return;
+
+      const dpr = window.devicePixelRatio || 1;
+      const rect = wrapper.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const width = rect.width;
+      const height = rect.height;
+      chartHitboxes = [];
+
+      ctx.clearRect(0, 0, width, height);
+
+      if (trades.length === 0) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '13px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Log your first paper trade to visualize green/red execution performance.', width / 2, height / 2);
+        return;
+      }
+
+      if (chartMode === 'bars') {
+        drawExecutionBarChart(ctx, width, height);
+      } else {
+        drawEquityCurveChart(ctx, width, height);
+      }
+    }
+
+    function drawExecutionBarChart(ctx, width, height) {
+      const padLeft = 58;
+      const padRight = 24;
+      const padTop = 26;
+      const padBottom = 36;
+      const plotW = width - padLeft - padRight;
+      const plotH = height - padTop - padBottom;
+
+      const items = trades.map((t) => {
+        const m = calculateTradeMetrics(t);
+        const val = t.status === 'Open' ? m.netPnl : m.netPnl;
+        return { trade: t, metrics: m, value: val };
+      });
+
+      const maxAbs = Math.max(100, ...items.map((i) => Math.abs(i.value) * 1.18));
+      const yMax = maxAbs;
+      const yMin = -maxAbs;
+      const zeroY = padTop + (yMax / (yMax - yMin)) * plotH;
+
+      // Horizontal grid lines
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1;
+      ctx.font = '11px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#64748b';
+      ctx.textAlign = 'right';
+
+      const gridSteps = [yMax, yMax / 2, 0, -yMax / 2, -yMax];
+      gridSteps.forEach((gVal) => {
+        const y = padTop + ((yMax - gVal) / (yMax - yMin)) * plotH;
+        ctx.beginPath();
+        ctx.moveTo(padLeft, y);
+        ctx.lineTo(width - padRight, y);
+        ctx.strokeStyle = gVal === 0 ? '#475569' : '#1e293b';
+        ctx.lineWidth = gVal === 0 ? 1.5 : 1;
+        ctx.stroke();
+
+        const label = gVal === 0 ? '$0' : `${gVal > 0 ? '+' : '-'}$${Math.round(Math.abs(gVal))}`;
+        ctx.fillText(label, padLeft - 8, y + 4);
+      });
+
+      // Bars
+      const slotW = plotW / items.length;
+      const barW = Math.min(54, Math.max(16, slotW * 0.56));
+
+      items.forEach((item, idx) => {
+        const centerX = padLeft + slotW * idx + slotW / 2;
+        const barX = centerX - barW / 2;
+        const valY = padTop + ((yMax - item.value) / (yMax - yMin)) * plotH;
+
+        const isOpen = item.trade.status === 'Open';
+        const isLoss = item.trade.status === 'Loss' || item.value < -2.5;
+        const isWin = item.trade.status === 'Win' || item.value > 0.5;
+        const lowRuleScore = item.metrics.ruleScore < 8;
+
+        let fillTop = '#10b981'; // emerald-500
+        let fillBot = '#059669'; // emerald-600
+        let strokeCol = '#34d399';
+
+        if (isOpen) {
+          fillTop = 'rgba(251, 191, 36, 0.35)';
+          fillBot = 'rgba(245, 158, 11, 0.25)';
+          strokeCol = '#fbbf24';
+        } else if (isLoss || (lowRuleScore && !isWin)) {
+          fillTop = '#ef4444'; // crimson red-500
+          fillBot = '#dc2626';
+          strokeCol = '#f87171';
+        } else if (!isWin) {
+          fillTop = '#94a3b8';
+          fillBot = '#64748b';
+          strokeCol = '#cbd5e1';
+        }
+
+        const topY = Math.min(zeroY, valY);
+        const barH = Math.max(6, Math.abs(valY - zeroY));
+
+        const grad = ctx.createLinearGradient(0, topY, 0, topY + barH);
+        grad.addColorStop(0, fillTop);
+        grad.addColorStop(1, fillBot);
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(barX, topY, barW, barH, 6);
+        ctx.fill();
+
+        if (isOpen) {
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Value label above/below bar
+        ctx.fillStyle = isOpen ? '#fcd34d' : isLoss ? '#fca5a5' : isWin ? '#6ee7b7' : '#cbd5e1';
+        ctx.font = 'bold 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        const labelStr = isOpen
+          ? `+$${Math.round(item.value)}*`
+          : `${item.value >= 0 ? '+' : '-'}$${Math.abs(item.value).toFixed(0)}`;
+        const labelY = item.value >= 0 ? topY - 6 : topY + barH + 13;
+        ctx.fillText(labelStr, centerX, labelY);
+
+        // X-axis Trade # label
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '11px "JetBrains Mono", monospace';
+        ctx.fillText(`#${item.trade.number}`, centerX, height - 12);
+
+        chartHitboxes.push({
+          x: barX - 6,
+          y: padTop,
+          w: barW + 12,
+          h: plotH,
+          trade: item.trade,
+          metrics: item.metrics,
+        });
+      });
+    }
+
+    function drawEquityCurveChart(ctx, width, height) {
+      const padLeft = 64;
+      const padRight = 24;
+      const padTop = 26;
+      const padBottom = 36;
+      const plotW = width - padLeft - padRight;
+      const plotH = height - padTop - padBottom;
+
+      let running = settings.startingBalance;
+      const points = [
+        { label: 'Start', balance: running, trade: null, metrics: null },
+      ];
+
+      trades.forEach((t) => {
+        const m = calculateTradeMetrics(t);
+        if (t.status !== 'Open') {
+          running += m.netPnl;
+        }
+        points.push({
+          label: `#${t.number}`,
+          balance: t.status === 'Open' ? running + m.netPnl : running,
+          isProjected: t.status === 'Open',
+          trade: t,
+          metrics: m,
+        });
+      });
+
+      const vals = points.map((p) => p.balance);
+      const minVal = Math.min(...vals) - 40;
+      const maxVal = Math.max(...vals) + 40;
+      const range = Math.max(80, maxVal - minVal);
+
+      // Grid lines
+      ctx.font = '11px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#64748b';
+      ctx.textAlign = 'right';
+
+      for (let i = 0; i <= 4; i++) {
+        const v = minVal + (range * i) / 4;
+        const y = padTop + plotH - ((v - minVal) / range) * plotH;
+        ctx.beginPath();
+        ctx.moveTo(padLeft, y);
+        ctx.lineTo(width - padRight, y);
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillText(`$${Math.round(v)}`, padLeft - 8, y + 4);
+      }
+
+      const stepX = points.length > 1 ? plotW / (points.length - 1) : plotW / 2;
+      const coords = points.map((p, idx) => ({
+        x: points.length > 1 ? padLeft + stepX * idx : padLeft + plotW / 2,
+        y: padTop + plotH - ((p.balance - minVal) / range) * plotH,
+        ...p,
+      }));
+
+      // Draw colored line segments
+      for (let i = 1; i < coords.length; i++) {
+        const prev = coords[i - 1];
+        const curr = coords[i];
+        const isUp = curr.balance >= prev.balance;
+
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(curr.x, curr.y);
+        if (curr.isProjected) {
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = '#fbbf24';
+        } else {
+          ctx.setLineDash([]);
+          ctx.strokeStyle = isUp ? '#10b981' : '#ef4444';
+        }
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Draw nodes & X-axis labels
+      coords.forEach((pt, idx) => {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(pt.label, pt.x, height - 12);
+
+        let nodeColor = '#38bdf8';
+        if (pt.trade) {
+          if (pt.isProjected) nodeColor = '#fbbf24';
+          else if (pt.metrics.netPnl > 0.5) nodeColor = '#10b981';
+          else if (pt.metrics.netPnl < -2.5) nodeColor = '#ef4444';
+          else nodeColor = '#94a3b8';
+        }
+
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = nodeColor;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#0f172a';
+        ctx.stroke();
+
+        if (pt.trade) {
+          chartHitboxes.push({
+            x: pt.x - 16,
+            y: padTop,
+            w: 32,
+            h: plotH,
+            trade: pt.trade,
+            metrics: pt.metrics,
+            equityBalance: pt.balance,
+          });
+        }
+      });
+    }
+
+    function handleCanvasHover(e) {
+      const canvas = document.getElementById('execution-chart');
+      const tooltip = document.getElementById('chart-tooltip');
+      const rect = canvas.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+
+      const hit = chartHitboxes.find(
+        (b) => mouseX >= b.x && mouseX <= b.x + b.w && mouseY >= b.y && mouseY <= b.y + b.h
+      );
+
+      if (!hit) {
+        tooltip.classList.add('hidden');
+        return;
+      }
+
+      const { trade, metrics } = hit;
+      const isWin = trade.status === 'Win';
+      const isLoss = trade.status === 'Loss';
+      const colorClass = trade.status === 'Open'
+        ? 'text-amber-300'
+        : isWin
+        ? 'text-emerald-400'
+        : isLoss
+        ? 'text-rose-400'
+        : 'text-slate-300';
+
+      const pnlText = trade.status === 'Open'
+        ? `Target: +$${metrics.netPnl.toFixed(2)} (+${metrics.rewardTicks}t)`
+        : `${metrics.netPnl >= 0 ? '+' : '-'}$${Math.abs(metrics.netPnl).toFixed(2)} (${metrics.realizedTicks >= 0 ? '+' : ''}${metrics.realizedTicks}t)`;
+
+      tooltip.innerHTML = `
+        <div class="font-bold text-white mb-1">Trade #${trade.number} &bull; ${trade.direction} (${trade.status})</div>
+        <div class="font-mono ${colorClass} font-semibold mb-1">${pnlText}</div>
+        <div class="text-slate-400 font-mono text-[11px]">Entry $${trade.entry.toFixed(2)} &rarr; ${trade.exit !== null ? `Exit $${trade.exit.toFixed(2)}` : `TP $${trade.target.toFixed(2)}`}</div>
+        <div class="text-slate-300 font-mono text-[11px] mt-1">Rule Score: <strong class="${metrics.ruleScore >= 8 ? 'text-emerald-400' : 'text-rose-400'}">${metrics.ruleScore}/10</strong></div>
+      `;
+
+      tooltip.classList.remove('hidden');
+      const tipX = Math.min(rect.width - 230, Math.max(10, mouseX + 12));
+      const tipY = Math.max(10, Math.min(rect.height - 95, mouseY - 20));
+      tooltip.style.left = `${tipX}px`;
+      tooltip.style.top = `${tipY}px`;
+    }
+
+    // --- Export / Import / Reset ---
+    function exportJSON() {
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        settings,
+        trades,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `mcl-paper-log-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('JSON backup downloaded.', 'success');
+    }
+
+    function handleImportJSON(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.target.result);
+          if (Array.isArray(parsed.trades)) {
+            trades = parsed.trades;
+            if (parsed.settings) {
+              settings = { ...DEFAULT_SETTINGS, ...parsed.settings };
+              document.getElementById('starting-balance-input').value = settings.startingBalance.toFixed(2);
+              document.getElementById('include-fees-toggle').checked = settings.includeFees;
+            }
+            saveState();
+            renderAll();
+            showToast(`Imported ${trades.length} paper trade(s).`, 'success');
+          } else {
+            showToast('Invalid JSON backup file format.', 'error');
+          }
+        } catch (err) {
+          showToast('Failed to parse JSON file.', 'error');
+        }
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    }
+
+    function promptResetDefaults() {
+      showConfirm(
+        'Reset Paper Trading Log?',
+        'This will reset your log back to your initial Trade #1 ($83.65 Long) and default balance.',
+        () => {
+          trades = JSON.parse(JSON.stringify(DEFAULT_TRADES));
+          settings = { ...DEFAULT_SETTINGS };
+          document.getElementById('starting-balance-input').value = settings.startingBalance.toFixed(2);
+          document.getElementById('include-fees-toggle').checked = settings.includeFees;
+          saveState();
+          resetForm();
+          renderAll();
+          showToast('Log reset to initial Trade #1.', 'info');
+        }
+      );
+    }
+
+    // --- Custom UI Helpers (Toast & Confirm Modal) ---
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const colors = {
+        success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
+        error: 'bg-rose-950/95 border-rose-500/50 text-rose-200',
+        info: 'bg-slate-900/95 border-slate-700 text-slate-200',
+      };
+      el.className = `pointer-events-auto border ${colors[type] || colors.info} px-4 py-2.5 rounded-xl shadow-2xl text-xs font-medium transition-all duration-300`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 300);
+      }, 2800);
+    }
+
+    function showConfirm(title, message, onConfirm) {
+      const modal = document.getElementById('confirm-modal');
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+
+      const okBtn = document.getElementById('confirm-ok-btn');
+      const cancelBtn = document.getElementById('confirm-cancel-btn');
+
+      const cleanup = () => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+      };
+
+      okBtn.onclick = () => {
+        cleanup();
+        onConfirm();
+      };
+      cancelBtn.onclick = cleanup;
+
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function escapeHTML(str) {
+      return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+  </script>
+</body>
+</html>
